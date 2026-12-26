@@ -68,7 +68,9 @@ route('POST', '/api/auth/otp/verify', null, ({ body }) => {
   run('DELETE FROM otps WHERE phone=?', phone);
   let user = get('SELECT * FROM users WHERE phone=?', phone);
   // Staff accounts must use a password.
-  if (user && ['admin', 'rider'].includes(user.role)) fail(403, 'Please sign in with your password');
+  if (user && (['admin', 'rider'].includes(user.role) || get('SELECT 1 FROM moderators WHERE user_id=?', user.id))) {
+    fail(403, 'Please sign in with your password');
+  }
   if (user && user.status !== 'active') fail(403, 'This account is blocked');
   if (!user) return startSession(insert('users', { name: `User ${phone.slice(-4)}`, phone, created_at: now() }));
   return startSession(user.id);

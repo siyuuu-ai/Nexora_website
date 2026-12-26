@@ -8,7 +8,7 @@ async function signedIn({ token: value, user }) {
   state.user = user;
   await refreshCart();
   toast(`Welcome, ${user.name}`);
-  const home = { seller: '#/seller', rider: '#/rider', admin: '#/admin' }[user.role];
+  const home = { seller: '#/seller', rider: '#/rider', admin: '#/admin', moderator: '#/admin/content' }[user.role];
   go(next !== '#/' ? next : home || '#/');
 }
 
@@ -80,7 +80,8 @@ page(/^\/account$/, async () => {
   return html`<h1>Hello, ${u.name}</h1><p class="muted">${u.email} ${u.phone}</p>
     <div class="grid" style="margin:12px 0">
       ${[['#/orders', '📦', 'Orders'], ['#/wishlist', '❤️', 'Wishlist'], ['#/addresses', '📍', 'Addresses'],
-        u.role === 'seller' && ['#/seller', '🏪', 'Seller panel'], u.role === 'rider' && ['#/rider', '🛵', 'Deliveries'], u.role === 'admin' && ['#/admin', '🛠️', 'Admin panel']]
+        u.role === 'seller' && ['#/seller', '🏪', 'Seller panel'], u.role === 'rider' && ['#/rider', '🛵', 'Deliveries'],
+        u.role === 'admin' && ['#/admin', '🛠️', 'Owner panel'], u.role === 'moderator' && ['#/admin/content', '📝', 'Website content']]
         .filter(Boolean).map(([href, icon, text]) => html`<a class="card" style="text-align:center" href="${href}"><div style="font-size:30px">${icon}</div>${text}</a>`)}
     </div>
     <details class="card"><summary>Edit profile and password</summary><form data-form="profile">

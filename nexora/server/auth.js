@@ -31,17 +31,23 @@ export function startSession(userId) {
 export function userFromRequest(req) {
   const token = (req.headers.authorization || '').replace(/^Bearer /, '');
   if (!token) return null;
-  return get(
+  const user = get(
     `SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
      WHERE s.token_hash=? AND s.expires_at>? AND u.status='active'`, sha(token), now(),
-  ) || null;
+  );
+  if (!user) return null;
+  if (user.role !== 'admin' && get('SELECT 1 FROM moderators WHERE user_id=?', user.id)) {
+    return { ...user, role: 'moderator' };
+  }
+  return user;
 }
 export const endSession = (req) =>
   run('DELETE FROM sessions WHERE token_hash=?', sha((req.headers.authorization || '').replace(/^Bearer /, '')));
 
 export function publicUser(u) {
   const shop = u.role === 'seller' ? get('SELECT id,name,status FROM shops WHERE user_id=?', u.id) : null;
-  return { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, shop };
+  const role = u.role !== 'admin' && get('SELECT 1 FROM moderators WHERE user_id=?', u.id) ? 'moderator' : u.role;
+  return { id: u.id, name: u.name, email: u.email, phone: u.phone, role, shop };
 }
 
 /** Verify a Google Sign-In ID token (RS256) against Google's published keys. */

@@ -1,6 +1,6 @@
 import { all, get, run, insert, tx, now } from '../db.js';
 import { route, fail, str, int, oneOf, imageUrl } from '../http.js';
-import { hashPassword, normalizePhone } from '../auth.js';
+import { hashPassword, checkPassword, normalizePhone } from '../auth.js';
 import { cancelOrder, orderStatus, restock } from '../services/orders.js';
 
 const ADMIN = ['admin'];
@@ -49,13 +49,57 @@ route('GET', '/api/admin/products', ADMIN, () => all(
 route('POST', '/api/admin/products/:id', ADMIN, ({ params, body }) => changed(run('UPDATE products SET status=? WHERE id=?',
   oneOf(body.status, ['approved', 'rejected'], 'status'), Number(params.id))));
 
-route('GET', '/api/admin/users', ADMIN, () => all('SELECT id,name,email,phone,role,status,created_at FROM users ORDER BY id DESC LIMIT 300'));
+route('GET', '/api/admin/users', ADMIN, () => all(
+  `SELECT u.id,u.name,u.email,u.phone,
+      CASE WHEN u.role='admin' THEN 'admin'
+           WHEN EXISTS (SELECT 1 FROM moderators m WHERE m.user_id=u.id) THEN 'moderator'
+           ELSE u.role END role,
+      u.status,u.created_at
+   FROM users u ORDER BY u.id DESC LIMIT 300`));
 route('POST', '/api/admin/users/:id', ADMIN, ({ user, params, body }) => {
   const id = Number(params.id);
   const status = oneOf(body.status, ['active', 'blocked'], 'status');
   if (id === user.id) fail(400, 'You cannot block yourself');
   changed(run('UPDATE users SET status=? WHERE id=?', status, id));
   if (status === 'blocked') run('DELETE FROM sessions WHERE user_id=?', id);
+});
+route('POST', '/api/admin/moderators/:id', ADMIN, ({ user, params, body }) => {
+  const id = int(params.id, 'User', { min: 1 });
+  const target = get('SELECT id,role,status FROM users WHERE id=?', id) || fail(404, 'User not found');
+  if (target.role === 'admin' || id === user.id) fail(400, 'The owner cannot be changed here');
+  if (typeof body.enabled !== 'boolean') fail(400, 'Choose whether moderator access is enabled');
+  if (body.enabled) {
+    if (target.status !== 'active') fail(400, 'Unblock this account before assigning moderator access');
+    run('INSERT OR IGNORE INTO moderators (user_id,assigned_by,created_at) VALUES (?,?,?)', id, user.id, now());
+  } else {
+    run('DELETE FROM moderators WHERE user_id=?', id);
+    run('DELETE FROM sessions WHERE user_id=?', id);
+  }
+});
+route('POST', '/api/admin/ownership', ADMIN, ({ user, body }) => {
+  const password = str(body.password, 'Current password', { max: 100 });
+  if (!checkPassword(password, user.password_hash)) fail(401, 'Current password is incorrect');
+  const email = str(body.email, 'Email', { max: 254 }).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid account email');
+  const target = get('SELECT id,role,status FROM users WHERE lower(email)=?', email) || fail(404, 'No account exists with that email');
+  if (target.id === user.id || target.role === 'admin') fail(400, 'Choose another account that is not already the owner');
+  if (target.status !== 'active') fail(400, 'The account must be active before ownership can be transferred');
+  const owner = get('SELECT * FROM store_owner WHERE singleton=1 AND user_id=?', user.id)
+    || fail(500, 'The ownership record is missing');
+  const targetIsModerator = Boolean(get('SELECT 1 FROM moderators WHERE user_id=?', target.id));
+  tx(() => {
+    run('UPDATE users SET role=? WHERE id=?', owner.previous_role, user.id);
+    run('DELETE FROM moderators WHERE user_id=?', user.id);
+    if (owner.previous_is_moderator) {
+      run('INSERT INTO moderators (user_id,assigned_by,created_at) VALUES (?,?,?)', user.id, target.id, now());
+    }
+    run("UPDATE users SET role='admin' WHERE id=?", target.id);
+    run('DELETE FROM moderators WHERE user_id=?', target.id);
+    run('UPDATE store_owner SET user_id=?,previous_role=?,previous_is_moderator=? WHERE singleton=1',
+      target.id, target.role, targetIsModerator ? 1 : 0);
+    run('DELETE FROM sessions WHERE user_id IN (?,?)', user.id, target.id);
+  });
+  return { ok: true };
 });
 route('POST', '/api/admin/riders', ADMIN, ({ body }) => {
   const phone = normalizePhone(body.phone) || fail(400, 'Enter a valid mobile number');

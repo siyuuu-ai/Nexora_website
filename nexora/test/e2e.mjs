@@ -148,6 +148,110 @@ try {
   await call(null, '/auth/social', { provider: 'google' });
   await call(admin, `/admin/users/${fresh.user.id}`, { status: 'blocked' });
   await call(fresh.token, '/auth/me', null, 401);
+
+  // Moderators can edit storefront content, but not owner operations or approvals.
+  const moderator = await call(null, '/auth/register', {
+    name: 'Content Moderator', email: 'moderator@nexora.test', password: 'password123',
+  });
+  await call(admin, `/admin/moderators/${moderator.user.id}`, { enabled: true });
+  assert.equal((await call(moderator.token, '/auth/me')).role, 'moderator');
+  await call(moderator.token, '/moderator/content');
+  await call(moderator.token, '/admin/summary', null, 403);
+  await call(moderator.token, '/admin/users', null, 403);
+  await call(moderator.token, '/admin/catalog', null, 403);
+  await call(admin, `/admin/moderators/${moderator.user.id}`, { enabled: false });
+  await call(moderator.token, '/moderator/content', null, 401);
+  await call(admin, `/admin/moderators/${moderator.user.id}`, { enabled: true });
+  const activeModerator = await login('moderator@nexora.test', 'password123');
+
+  const pendingProduct = await call(seller, '/seller/products', {
+    ...product, title: 'Pending Listing',
+  });
+  await call(activeModerator, `/moderator/products/${pendingProduct.id}`, {
+    title: 'Edited Pending Listing', brand: 'Editor', description: 'Updated copy',
+    category_id: 3, active: true, status: 'approved', images: [url], price: 1, stock: 0,
+  });
+  const pending = (await call(admin, '/admin/products')).find((p) => p.id === pendingProduct.id);
+  assert.equal(pending.status, 'pending', 'moderator cannot approve a product');
+  assert.equal(pending.title, 'Edited Pending Listing');
+  assert.equal(pending.image, url);
+  assert.equal(pending.price, 700, 'moderator cannot change price or stock');
+  await call(activeModerator, '/moderator/categories', {
+    id: 1, name: 'Updated Electronics', icon: '📱', active: true, commission_rate: 0,
+  });
+  assert.equal((await call(admin, '/admin/catalog')).categories.find((c) => c.id === 1).commission_rate, 6);
+  await call(activeModerator, '/moderator/banners', { title: 'Unsafe', link: 'javascript:alert(1)' }, 400);
+  await call(activeModerator, '/moderator/banners', { title: 'Store banner', subtitle: 'Welcome', link: '#/search' });
+  assert.ok((await call(null, '/home')).banners.some((b) => b.title === 'Store banner'));
+  const banner = (await call(activeModerator, '/moderator/content')).banners.find((b) => b.title === 'Store banner');
+  await call(activeModerator, `/moderator/banners/${banner.id}`, null, 200, 'DELETE');
+  assert.ok(!(await call(null, '/home')).banners.some((b) => b.title === 'Store banner'));
+
+  // Ownership transfer requires reauthentication, invalidates both sessions, and restores roles.
+  const nextOwner = await call(null, '/auth/register', {
+    name: 'Next Owner', email: 'next-owner@nexora.test', password: 'password123',
+  });
+  await call(admin, `/admin/moderators/${nextOwner.user.id}`, { enabled: true });
+  await call(admin, '/admin/ownership', { email: 'next-owner@nexora.test', password: 'wrong-password' }, 401);
+  await call(admin, '/admin/ownership', { email: 'next-owner@nexora.test', password: 'Admin@123' });
+  await call(admin, '/admin/summary', null, 401);
+  const nextOwnerToken = await login('next-owner@nexora.test', 'password123');
+  assert.equal((await call(nextOwnerToken, '/auth/me')).role, 'admin');
+  assert.equal((await call(nextOwnerToken, '/admin/users')).filter((u) => u.role === 'admin').length, 1);
+  await call(nextOwnerToken, '/admin/ownership', { email: 'admin@nexora.test', password: 'password123' });
+  await call(nextOwnerToken, '/admin/summary', null, 401);
+  const restoredOwner = await login('admin@nexora.test', 'Admin@123');
+  assert.equal((await call(restoredOwner, '/auth/me')).role, 'admin');
+  const restoredModerator = await login('next-owner@nexora.test', 'password123');
+  assert.equal((await call(restoredModerator, '/auth/me')).role, 'moderator');
+  await call(restoredModerator, '/moderator/content');
+  await call(restoredModerator, '/admin/summary', null, 403);
+
+  // Live mode bootstraps exactly the configured email as owner and creates no demo accounts.
+  const liveDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexora-live-'));
+  const livePort = port + 100;
+  const liveServer = spawn(process.execPath, ['server/index.js'], {
+    env: {
+      ...process.env, DATA_DIR: liveDir, PORT: String(livePort), DEMO_MODE: 'false',
+      ADMIN_EMAIL: 'owner@example.test', ADMIN_PASSWORD: 'owner-password-123',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      liveServer.stdout.once('data', resolve);
+      liveServer.once('error', reject);
+      liveServer.once('exit', (code) => reject(new Error(`Live test server exited (${code})`)));
+    });
+    const liveBase = `http://localhost:${livePort}`;
+    const liveCall = async (who, path_, body, expect = 200) => {
+      const res = await fetch(`${liveBase}/api${path_}`, {
+        method: body ? 'POST' : 'GET',
+        headers: who ? { Authorization: `Bearer ${who}`, 'Content-Type': 'application/json' }
+          : { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await res.json();
+      assert.equal(res.status, expect, `${path_}: ${res.status} ${data.error || ''}`);
+      passed += 1;
+      return data;
+    };
+    assert.equal((await liveCall(null, '/config')).demo, false);
+    const liveOwner = await liveCall(null, '/auth/login', {
+      identifier: 'owner@example.test', password: 'owner-password-123',
+    });
+    await liveCall(liveOwner.token, '/admin/summary');
+    const visitor = await liveCall(null, '/auth/register', {
+      name: 'Public Visitor', email: 'visitor@example.test', password: 'visitor-password-123',
+    });
+    assert.equal(visitor.user.role, 'customer');
+    await liveCall(visitor.token, '/admin/summary', null, 403);
+    await liveCall(null, '/auth/login', { identifier: 'admin@nexora.test', password: 'Admin@123' }, 401);
+  } finally {
+    liveServer.kill();
+    fs.rmSync(liveDir, { recursive: true, force: true });
+  }
+
   assert.equal((await fetch(`${base}/..%2fserver%2fconfig.js`)).status, 404);
 
   console.log(`All checks passed (${passed} API calls).`);

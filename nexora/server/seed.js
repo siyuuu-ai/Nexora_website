@@ -1,4 +1,4 @@
-import { get, run, insert, tx, now } from './db.js';
+import { all, get, run, insert, tx, now } from './db.js';
 import { config } from './config.js';
 import { hashPassword } from './auth.js';
 import { placeOrder, addEvent } from './services/orders.js';
@@ -16,7 +16,10 @@ export function seedIfEmpty() {
   if (!config.demo && get("SELECT 1 FROM users WHERE email='admin@nexora.test'")) {
     throw new Error('This database contains demo accounts. Use a new, empty DATA_DIR for the live shop.');
   }
-  if (get('SELECT 1 FROM categories LIMIT 1')) return;
+  if (get('SELECT 1 FROM categories LIMIT 1')) {
+    ensureOwner();
+    return;
+  }
   tx(() => {
     insert('settings', { key: 'commission_rate', value: '10' });
     CATEGORIES.forEach(([name, icon, rate], i) => insert('categories', { name, icon, commission_rate: rate, sort: i }));
@@ -28,6 +31,22 @@ export function seedIfEmpty() {
     }
   });
   if (config.demo) seedDemo();
+  ensureOwner();
+}
+
+function ensureOwner() {
+  const admins = all("SELECT id FROM users WHERE role='admin' ORDER BY id");
+  const owner = get('SELECT * FROM store_owner WHERE singleton=1');
+  if (owner) {
+    if (admins.length !== 1 || admins[0].id !== owner.user_id) {
+      throw new Error('Owner record does not match the admin account. Check the store database.');
+    }
+    return;
+  }
+  if (admins.length > 1) throw new Error('Multiple owner accounts found. Resolve the store owner before startup.');
+  if (admins.length === 1) {
+    insert('store_owner', { singleton: 1, user_id: admins[0].id, previous_role: 'customer', previous_is_moderator: 0 });
+  }
 }
 
 function seedDemo() {

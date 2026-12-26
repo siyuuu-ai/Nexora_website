@@ -12,7 +12,8 @@ let ticket = 0;
 
 export function drawNav(path) {
   const role = state.user?.role;
-  const panel = { seller: ['#/seller', '🏪', 'My Shop'], rider: ['#/rider', '🛵', 'Deliveries'], admin: ['#/admin', '🛠️', 'Admin'] }[role];
+  const panel = { seller: ['#/seller', '🏪', 'My Shop'], rider: ['#/rider', '🛵', 'Deliveries'],
+    admin: ['#/admin', '🛠️', 'Admin'], moderator: ['#/admin', '📝', 'Website'] }[role];
   const items = [['#/', '🏠', 'Home'], ['#/categories', '🗂️', 'Categories'], ['#/cart', '🛒', 'Cart'],
     panel || ['#/orders', '📦', 'Orders'], ['#/account', '👤', state.user ? 'Account' : 'Sign in']];
   const here = `#/${path.split('/')[1] || ''}`;

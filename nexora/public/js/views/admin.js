@@ -1,8 +1,9 @@
-import { html, api, actions, forms, changes, reload, toast, taka, date, label, badge, empty, field, options, formData, tabs, uploadPhoto } from '../ui.js';
+import { html, api, state, token, go, actions, forms, changes, reload, toast, taka, date, label, badge, empty, field, options, formData, tabs, uploadPhoto } from '../ui.js';
 import { page } from '../routes.js';
 
-const TABS = [['overview', 'Overview'], ['orders', 'Orders'], ['payments', 'Payments'], ['products', 'Products'], ['shops', 'Sellers'], ['users', 'Users'],
-  ['returns', 'Returns'], ['payouts', 'Payouts'], ['catalog', 'Categories'], ['promos', 'Promotions']];
+const OWNER_TABS = [['overview', 'Overview'], ['orders', 'Orders'], ['payments', 'Payments'], ['products', 'Approvals'], ['shops', 'Sellers'], ['users', 'Users'],
+  ['returns', 'Returns'], ['payouts', 'Payouts'], ['catalog', 'Categories'], ['promos', 'Promotions'], ['content', 'Website content']];
+const MODERATOR_TABS = [['content', 'Website content']];
 
 /** A button that POSTs to the admin API and refreshes. */
 const act = (text, path, body = {}, tone = '', method = 'POST') =>
@@ -58,8 +59,14 @@ const views = {
     return html`<details class="card"><summary>+ Add delivery rider</summary><form data-form="addrider">
         ${field('name', 'Name', { required: 'required' })}${field('phone', 'Mobile number', { required: 'required' })}${field('password', 'Password (8+)', { type: 'password', minlength: 8, required: 'required' })}
         <button class="btn small">Create rider</button></form></details>
-      ${list.map((u) => html`<div class="card row between"><div class="grow"><b>${u.name}</b> ${badge(u.role)} ${u.status === 'blocked' ? badge('blocked') : ''}<p class="muted">${u.email} ${u.phone}</p></div>
-        ${u.role === 'admin' ? '' : u.status === 'active' ? act('Block', `users/${u.id}`, { status: 'blocked' }, 'danger') : act('Unblock', `users/${u.id}`, { status: 'active' })}</div>`)}`;
+      <details class="card"><summary>Transfer ownership</summary><p class="muted">Transfer to an active account. You will be signed out and lose owner access.</p>
+        <form data-form="transferownership">${field('email', 'New owner account email', { type: 'email', required: 'required' })}
+          ${field('password', 'Confirm with your current password', { type: 'password', required: 'required', autocomplete: 'current-password' })}
+          <button class="btn danger">Transfer ownership</button></form></details>
+      ${list.map((u) => html`<div class="card row between"><div class="grow"><b>${u.name}</b> ${badge(u.role === 'admin' ? 'owner' : u.role)} ${u.status === 'blocked' ? badge('blocked') : ''}<p class="muted">${u.email} ${u.phone}</p></div>
+        <div>${u.role === 'admin' ? '' : u.role === 'moderator' ? act('Remove moderator', `moderators/${u.id}`, { enabled: false }, 'danger')
+          : u.status === 'active' ? act('Make moderator', `moderators/${u.id}`, { enabled: true }) : ''}
+          ${u.role === 'admin' ? '' : u.status === 'active' ? act('Block', `users/${u.id}`, { status: 'blocked' }, 'danger') : act('Unblock', `users/${u.id}`, { status: 'active' })}</div></div>`)}`;
   },
   async returns() {
     const list = await api('/admin/returns');
@@ -108,14 +115,56 @@ const views = {
       <details class="card"><summary>+ New banner</summary><form data-form="banner">${field('title', 'Title', { required: 'required' })}${field('subtitle', 'Subtitle')}
         ${field('link', 'Link (example: #/search?category=2)', { value: '#/search' })}<label>Picture<input type="file" name="file" accept="image/*"></label><button class="btn small">Add banner</button></form></details>`;
   },
+  async content() {
+    const data = await api('/moderator/content');
+    const productForm = (p) => html`<details class="card"><summary>${p.title} · ${p.shop_name} · ${badge(p.status)}</summary>
+      <form data-form="moderatorproduct" data-id="${p.id}">
+        ${field('title', 'Product title', { value: p.title, required: 'required', maxlength: 140 })}
+        ${field('brand', 'Brand', { value: p.brand || '', maxlength: 40 })}
+        <label>Description<textarea name="description" maxlength="4000">${p.description || ''}</textarea></label>
+        <label>Category<select name="category_id" required>${options(data.categories.filter((c) => c.active).map((c) => [c.id, `${c.icon} ${c.name}`]), p.category_id)}</select></label>
+        ${p.image ? html`<img class="thumb" src="${p.image}" alt="">` : ''}
+        <label>Replace product photos (select 1–6)<input type="file" name="photos" accept="image/*" multiple></label>
+        <label><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Visible in the store</label>
+        <p class="muted">Moderators can edit listing content and visibility, but cannot approve products or change prices and stock.</p>
+        <button class="btn small">Save product</button></form></details>`;
+    const categoryForm = (c = {}) => html`<form data-form="moderatorcategory" data-id="${c.id || ''}">
+      ${field('name', 'Category name', { value: c.name || '', required: 'required', maxlength: 40 })}
+      ${field('icon', 'Icon', { value: c.icon || '', maxlength: 8 })}
+      <label><input type="checkbox" name="active" ${c.active !== 0 ? 'checked' : ''}> Visible in the store</label>
+      <button class="btn small">Save category</button></form>`;
+    const bannerForm = (b = {}) => html`<form data-form="moderatorbanner" data-id="${b.id || ''}">
+      ${field('title', 'Title', { value: b.title || '', required: 'required', maxlength: 60 })}
+      ${field('subtitle', 'Subtitle', { value: b.subtitle || '', maxlength: 100 })}
+      ${field('link', 'Internal link (for example #/search)', { value: b.link || '#/search' })}
+      ${b.image ? html`<img class="thumb" src="${b.image}" alt="">` : ''}
+      <label>Image<input type="file" name="file" accept="image/*"></label>
+      <button class="btn small">${b.id ? 'Save banner' : 'Add banner'}</button></form>`;
+    return html`<p class="note">Website content access only. Approvals, payment, payouts, orders, promotions, user roles, and ownership remain owner-only.</p>
+      <h2>Products</h2>${data.products.length ? data.products.map(productForm) : empty('📦', 'No products', 'Products will appear here when sellers add them.')}
+      <h2>Categories</h2>${data.categories.map((c) => html`<details class="card"><summary>${c.icon} ${c.name}${c.active ? '' : ' · hidden'}</summary>${categoryForm(c)}</details>`)}
+      <details class="card"><summary>+ Add category</summary>${categoryForm()}</details>
+      <h2>Home banners</h2>${data.banners.map((b) => html`<details class="card"><summary>${b.title}</summary>${bannerForm(b)}
+        <button class="btn small danger" data-action="moderatorbannerdelete" data-id="${b.id}" data-confirm="Delete this banner?">Delete banner</button></details>`)}
+      <details class="card"><summary>+ Add banner</summary>${bannerForm()}</details>`;
+  },
 };
 
-page(/^\/admin(?:\/(\w+))?$/, async ([tab = 'overview']) => {
+page(/^\/admin(?:\/(\w+))?$/, async ([requestedTab]) => {
+  const moderator = state.user.role === 'moderator';
+  const availableTabs = moderator ? MODERATOR_TABS : OWNER_TABS;
+  const tab = requestedTab || (moderator ? 'content' : 'overview');
+  if (!availableTabs.some(([key]) => key === tab)) return empty('🔒', 'No access', 'This area is for the store owner only.', '#/admin/content', 'Website content');
   const view = views[Object.hasOwn(views, tab) ? tab : 'overview'];
-  return html`<h1>🛠️ Admin</h1>${tabs('#/admin', TABS, tab)}${await view()}`;
-}, ['admin']);
+  return html`<h1>${moderator ? '📝 Moderator' : '🛠️ Owner'} panel</h1>${tabs('#/admin', availableTabs, tab)}${await view()}`;
+}, ['admin', 'moderator']);
 
 const send = async (path, body, message = 'Saved') => { await api(`/admin/${path}`, body); toast(message); reload(); };
+const sendContent = async (path, body, message = 'Saved', method = 'POST') => {
+  await api(`/moderator/${path}`, body, method);
+  toast(message);
+  reload();
+};
 changes.rider = (el) => el.value && send(`shipments/${el.dataset.id}`, { riderId: Number(el.value) }, 'Rider assigned');
 forms.addrider = (f) => send('riders', formData(f), 'Rider created');
 forms.payoutpaid = (f) => send(`payouts/${f.dataset.id}`, { status: 'paid', reference: f.reference.value });
@@ -128,4 +177,38 @@ forms.banner = async (f) => {
   const { file, ...data } = formData(f);
   if (file?.size) data.image = await uploadPhoto(file);
   await send('banners', data);
+};
+forms.transferownership = async (f) => {
+  if (!confirm('Transfer ownership and sign out both accounts? This cannot be undone from this account.')) return;
+  await api('/admin/ownership', formData(f));
+  token.set('');
+  state.user = null;
+  toast('Ownership transferred. Sign in with the new owner account.');
+  go('#/login');
+};
+forms.moderatorproduct = async (f) => {
+  const data = formData(f);
+  delete data.photos;
+  const photos = Array.from(f.querySelector('[name=photos]').files);
+  if (photos.length) data.images = await Promise.all(photos.map(uploadPhoto));
+  data.category_id = Number(data.category_id);
+  data.active = f.querySelector('[name=active]').checked;
+  await sendContent(`products/${f.dataset.id}`, data, 'Product updated');
+};
+forms.moderatorcategory = async (f) => {
+  const data = formData(f);
+  data.active = f.querySelector('[name=active]').checked;
+  if (f.dataset.id) data.id = Number(f.dataset.id);
+  await sendContent('categories', data, 'Category saved');
+};
+forms.moderatorbanner = async (f) => {
+  const { file, ...data } = formData(f);
+  if (file?.size) data.image = await uploadPhoto(file);
+  const path = f.dataset.id ? `banners/${f.dataset.id}` : 'banners';
+  await sendContent(path, data, 'Banner saved', f.dataset.id ? 'PUT' : 'POST');
+};
+actions.moderatorbannerdelete = async (el) => {
+  await api(`/moderator/banners/${el.dataset.id}`, null, 'DELETE');
+  toast('Banner deleted');
+  reload();
 };

@@ -14,6 +14,7 @@ import './routes/customer.js';
 import './routes/seller.js';
 import './routes/rider.js';
 import './routes/admin.js';
+import './routes/moderator.js';
 
 seedIfEmpty();
 expireUnpaidOrders();

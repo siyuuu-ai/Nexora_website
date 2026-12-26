@@ -5,6 +5,17 @@ CREATE TABLE IF NOT EXISTS users (
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','blocked')),
   provider TEXT, provider_id TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS moderators (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  assigned_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS store_owner (
+  singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+  previous_role TEXT NOT NULL CHECK (previous_role IN ('customer','seller','rider')),
+  previous_is_moderator INTEGER NOT NULL DEFAULT 0 CHECK (previous_is_moderator IN (0,1))
+);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL
 );
