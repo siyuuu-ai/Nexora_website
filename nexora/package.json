@@ -1,0 +1,12 @@
+{
+  "name": "nexora-store",
+  "version": "1.0.0",
+  "description": "NEXORA STORE - multi-vendor e-commerce for Bangladesh",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/index.js",
+    "reset": "node server/reset.js",
+    "test": "node test/e2e.mjs"
+  }
+}
